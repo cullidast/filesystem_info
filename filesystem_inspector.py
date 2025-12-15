@@ -1,57 +1,156 @@
-import matplotlib.pyplot as plt
-import numpy as np
+import os
+import stat
+import sys
+import platform
 
-# ==============================
-# Настройка: укажите нужные входные комбинации
-# ==============================
-# Вариант 1: все 16 комбинаций (как в вашем примере)
-input_combinations = list(range(16))
+# Для Windows — получение типа файловой системы через WinAPI
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
 
-# Вариант 2 (раскомментируйте, чтобы использовать свою последовательность):
-# input_combinations = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+def get_filesystem_info():
+    """
+    Вывод информации о файловой системе в зависимости от ОС.
+    """
+    system = platform.system()
+    print(f"Операционная система: {system}")
+    print("=" * 60)
 
-# Вариант 3 (пример: только ключевые случаи):
-input_combinations = [0, 1, 2, 4, 8, 3, 5, 6, 7, 15]
+    if system == "Windows":
+        # Windows: получаем информацию через GetDiskFreeSpaceEx и GetVolumeInformation
+        drive = os.getcwd()[:3]  # например, "C:\\"
+        if not drive.endswith("\\"):
+            drive += "\\"
 
-# ==============================
-# Генерация сигналов
-# ==============================
-D = np.array([[int(b) for b in format(i, '04b')] for i in input_combinations])
-D3, D2, D1, D0 = D[:,0], D[:,1], D[:,2], D[:,3]
+        # Получаем свободное и общее место
+        free_bytes = ctypes.c_ulonglong(0)
+        total_bytes = ctypes.c_ulonglong(0)
+        ctypes.windll.kernel32.GetDiskFreeSpaceExW(
+            drive, None, ctypes.byref(total_bytes), ctypes.byref(free_bytes)
+        )
 
-# Логика приоритетного шифратора
-A1 = D3 | D2
-A0 = D3 | ((~D2.astype(bool)) & D1.astype(bool)).astype(int)
-V  = D3 | D2 | D1 | D0
+        # Получаем тип файловой системы
+        volume_name = wintypes.create_unicode_buffer(1024)
+        fs_name = wintypes.create_unicode_buffer(1024)
+        serial_number = wintypes.DWORD()
+        max_component_len = wintypes.DWORD()
+        file_system_flags = wintypes.DWORD()
 
-# Временная ось
-t = np.arange(len(input_combinations))
+        success = ctypes.windll.kernel32.GetVolumeInformationW(
+            drive,
+            volume_name,
+            len(volume_name),
+            ctypes.byref(serial_number),
+            ctypes.byref(max_component_len),
+            ctypes.byref(file_system_flags),
+            fs_name,
+            len(fs_name)
+        )
 
-# ==============================
-# Построение графика
-# ==============================
-plt.figure(figsize=(14, 7))
+        fs_type = fs_name.value if success else "Unknown"
 
-plt.step(t, D3 + 6, where='post', linewidth=2, label='D3')
-plt.step(t, D2 + 5, where='post', linewidth=2, label='D2')
-plt.step(t, D1 + 4, where='post', linewidth=2, label='D1')
-plt.step(t, D0 + 3, where='post', linewidth=2, label='D0')
-plt.step(t, A1 + 2, where='post', linewidth=2, label='A1')
-plt.step(t, A0 + 1, where='post', linewidth=2, label='A0')
-plt.step(t, V,     where='post', linewidth=2, label='V')
+        print(f"Диск:                           {drive}")
+        print(f"Тип файловой системы:           {fs_type}")
+        print(f"Общий размер:                   {total_bytes.value} байт")
+        print(f"Свободно:                       {free_bytes.value} байт")
+        print("(Блоки/inodes в Windows не используются как в Unix)")
+        print("-" * 50)
 
-# Подписи по оси X: бинарные комбинации
-x_labels = [format(i, '04b') for i in input_combinations]
-plt.xticks(t, x_labels, rotation=45, ha='right')
+    elif system == "Linux" or system == "Darwin":  # Darwin = macOS
+        path = '/'
+        try:
+            statvfs = os.statvfs(path)
+            print(f"Путь:                           {path}")
+            print(f"Размер блока (f_bsize):         {statvfs.f_bsize} байт")
+            print(f"Общее количество блоков:        {statvfs.f_blocks}")
+            print(f"Свободных блоков:               {statvfs.f_bfree}")
+            print(f"Свободно для пользователя:      {statvfs.f_bavail}")
+            print(f"Всего inodes:                   {statvfs.f_files}")
+            print(f"Свободных inodes:               {statvfs.f_ffree}")
 
-# Оформление
-plt.yticks(range(8), ['V', 'A0', 'A1', 'D0', 'D1', 'D2', 'D3', ''])
-plt.grid(True, alpha=0.3)
-plt.title('Временные диаграммы работы приоритетного шифратора', fontsize=14)
-plt.xlabel('Входная комбинация D3D2D1D0', fontsize=12)
-plt.ylabel('Уровень сигнала', fontsize=12)
-plt.legend(loc='upper right')
-plt.tight_layout()
+            # Попытка определить тип ФС через /proc/mounts (только Linux)
+            if system == "Linux":
+                fs_type = "Unknown"
+                try:
+                    with open('/proc/mounts', 'r') as f:
+                        for line in f:
+                            parts = line.split()
+                            if len(parts) >= 3 and parts[1] == '/':
+                                fs_type = parts[2]
+                                break
+                    print(f"Тип файловой системы:           {fs_type}")
+                except:
+                    pass
+            print("-" * 50)
+        except OSError as e:
+            print(f"Ошибка при получении информации о ФС: {e}")
+    else:
+        print("Неподдерживаемая ОС")
 
-# Показать график
-plt.show()
+def get_file_info(filepath):
+    """
+    Вывод информации о файле (работает везде).
+    """
+    if not os.path.exists(filepath):
+        print(f"Файл не найден: {filepath}")
+        return
+
+    try:
+        stat_info = os.stat(filepath)
+        print(f"Информация о файле: {filepath}")
+        print(f"inode / File ID:                {getattr(stat_info, 'st_ino', 'N/A')}")
+        
+        mode = stat_info.st_mode
+        if stat.S_ISREG(mode):
+            file_type = "Обычный файл"
+        elif stat.S_ISDIR(mode):
+            file_type = "Директория"
+        elif stat.S_ISLNK(mode):
+            file_type = "Символическая ссылка"
+        elif stat.S_ISCHR(mode):
+            file_type = "Символьное устройство"
+        elif stat.S_ISBLK(mode):
+            file_type = "Блочное устройство"
+        elif stat.S_ISFIFO(mode):
+            file_type = "FIFO/pipe"
+        elif stat.S_ISSOCK(mode):
+            file_type = "Сокет"
+        else:
+            file_type = "Неизвестный тип"
+        print(f"Тип файла:                      {file_type}")
+
+        # Права (в Windows — ограниченная поддержка, но os.stat возвращает что-то)
+        print(f"Права (oct):                    {oct(stat.S_IMODE(mode))}")
+        print(f"Размер файла:                   {stat_info.st_size} байт")
+        print(f"Количество ссылок:              {getattr(stat_info, 'st_nlink', 'N/A')}")
+        print(f"UID владельца:                  {getattr(stat_info, 'st_uid', 'N/A')}")
+        print(f"GID владельца:                  {getattr(stat_info, 'st_gid', 'N/A')}")
+        print("-" * 50)
+    except Exception as e:
+        print(f"Ошибка при анализе файла {filepath}: {e}")
+
+# === Основная программа ===
+if __name__ == "__main__":
+    # 1. Информация о файловой системе
+    get_filesystem_info()
+
+    # 2. Информация о нескольких файлах
+    current_script = __file__
+    files_to_check = [current_script]
+
+    # Добавим типичные файлы в зависимости от ОС
+    system = platform.system()
+    if system == "Linux":
+        if os.path.exists("/etc/passwd"):
+            files_to_check.append("/etc/passwd")
+        if os.path.exists("/bin/ls"):
+            files_to_check.append("/bin/ls")
+    elif system == "Windows":
+        if os.path.exists("C:\\Windows\\System32\\notepad.exe"):
+            files_to_check.append("C:\\Windows\\System32\\notepad.exe")
+        if os.path.exists("C:\\Windows\\win.ini"):
+            files_to_check.append("C:\\Windows\\win.ini")
+
+    for f in files_to_check:
+        if os.path.exists(f):
+            get_file_info(f)
